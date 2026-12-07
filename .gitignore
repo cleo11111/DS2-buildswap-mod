@@ -1,0 +1,4 @@
+/dist/
+/tools/zig-*/
+/tests/core-temp/
+*.zip
