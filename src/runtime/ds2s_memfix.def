@@ -1,0 +1,3 @@
+LIBRARY ds2s_memfix.dll
+EXPORTS
+DirectInput8Create
