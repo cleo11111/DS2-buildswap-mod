@@ -32,6 +32,7 @@
 #include "profile_storage.hpp"
 #include "level_restore_policy.hpp"
 #include "game_version.hpp"
+#include "network_block.hpp"
 
 namespace {
 using namespace ds2build;
@@ -1776,10 +1777,10 @@ bool install_equipment_hooks(std::uintptr_t base) {
 // Choose the profile folder and copy profiles left next to this DLL once. A
 // failure refuses the mod: a second, empty profile set would look like a new
 // character and take over the wrong build as Build1.
-bool prepare_data_folder(const std::filesystem::path& config,std::string& detail) {
+bool prepare_data_folder(const std::filesystem::path& config,std::filesystem::path& chosen,std::string& detail) {
     wchar_t configured[4096]{},local[4096]{};
     GetPrivateProfileStringW(L"BuildSwap",L"DataFolder",L"",configured,4096,config.c_str());
-    std::filesystem::path chosen(configured);
+    chosen=configured;
     if(chosen.empty()) {
         const auto length=GetEnvironmentVariableW(L"LOCALAPPDATA",local,4096);
         if(!length || length>=4096) {detail="LOCALAPPDATA is unavailable.";return false;}
@@ -1798,11 +1799,13 @@ DWORD WINAPI start(void*) {
     wchar_t path[32768]{};GetModuleFileNameW(own_module,path,32768);
     own_folder=std::filesystem::path(path).parent_path();const auto config=own_folder/L"BuildSwap.ini";
     if(!GetPrivateProfileIntW(L"BuildSwap",L"Enabled",1,config.c_str()))return 0;
-    std::string storage;
-    if(!prepare_data_folder(config,storage))
+    std::string storage;std::filesystem::path chosen;
+    if(!prepare_data_folder(config,chosen,storage)) {
+        const auto folder=chosen.empty() ? std::wstring(L"%LOCALAPPDATA%\\BuildSwap-DS2") : chosen.wstring();
         return refuse("data folder: "+storage,
-            L"Не удалось подготовить папку с наборами (%LOCALAPPDATA%\\BuildSwap-DS2). Проверьте свободное место и права доступа. Старые наборы не изменены.",
-            L"The build folder (%LOCALAPPDATA%\\BuildSwap-DS2) could not be prepared. Check free space and permissions. Existing builds were not changed.");
+            (L"Не удалось подготовить папку с наборами ("+folder+L"). Проверьте свободное место и права доступа. Старые наборы не изменены.").c_str(),
+            (L"The build folder ("+folder+L") could not be prepared. Check free space and permissions. Existing builds were not changed.").c_str());
+    }
     if(!storage.empty())log("Build profiles moved to the data folder: "+storage+"; the old copies stay unchanged and are no longer used.");
     diagnostics=GetPrivateProfileIntW(L"BuildSwap",L"DiagnosticsOnly",1,config.c_str())!=0;
     equipment_swaps=GetPrivateProfileIntW(L"BuildSwap",L"EquipmentSwap",0,config.c_str())!=0;
@@ -1821,12 +1824,11 @@ DWORD WINAPI start(void*) {
     if(!profile)return refuse("Unsupported executable: "+profile.detail,
         L"Эта версия DarkSoulsII.exe не поддерживается. Нужна Steam-версия Scholar of the First Sin, сборка 9527516. Не прокачивайте персонажа без мода.",
         L"This DarkSoulsII.exe is not supported. The Steam version of Scholar of the First Sin, build 9527516, is required. Do not level up without the mod.");
-    wchar_t game_path[32768]{};GetModuleFileNameW(nullptr,game_path,32768);
-    auto offline=std::filesystem::path(game_path).parent_path()/L"modengine.ini";
-    if(GetPrivateProfileIntW(L"online",L"blockNetworkAccess",0,offline.c_str())!=1) 
-        return refuse("Offline Mod Engine required.",
-            L"Мод работает только офлайн. Верните blockNetworkAccess=1 в modengine.ini.",
-            L"The mod works offline only. Set blockNetworkAccess=1 in modengine.ini.");
+    if(!runtime::network_blocked())
+        return refuse("The network is not blocked.",
+            L"Мод работает только офлайн, а сеть сейчас не отключена. Закройте игру и переустановите мод: Install.cmd.",
+            L"The mod works offline only, and the network is not blocked now. Close the game and reinstall the mod: Install.cmd.");
+    log("Network check: WSAStartup is blocked, the game stays offline.");
     herald=std::make_unique<native::NativeHeraldDraft>(base,*adapter);
     herald_scene=std::make_unique<native::NativeHeraldScene>(base,*adapter);
     dialogs=std::make_unique<native::NativeCommandDialog>(base);
@@ -1843,27 +1845,27 @@ DWORD WINAPI start(void*) {
     log("Equipment key guard: native menus/transitions blocked; queued input cancelled; fresh press after 250ms in gameplay.");
     const auto hook_init=MH_Initialize();
     if(hook_init!=MH_OK && hook_init!=MH_ERROR_ALREADY_INITIALIZED) 
-        return refuse("Hook initialization failed.",L"Код игры отличается от ожидаемого: возможно, мешает другой мод. Отключите остальные моды, кроме Mod Engine и memfix, и перезапустите игру.",
-            L"The game code differs from what is expected; another mod may interfere. Disable other mods except Mod Engine and memfix and restart the game.");
+        return refuse("Hook initialization failed.",L"Код игры отличается от ожидаемого: возможно, мешает другой мод. Отключите остальные моды и перезапустите игру.",
+            L"The game code differs from what is expected; another mod may interfere. Disable other mods and restart the game.");
     if(diagnostics && !native::install_assert_diagnostics(base,data_folder)) {
-        return refuse("Native assertion diagnostics unavailable.",L"Код игры отличается от ожидаемого: возможно, мешает другой мод. Отключите остальные моды, кроме Mod Engine и memfix, и перезапустите игру.",
-            L"The game code differs from what is expected; another mod may interfere. Disable other mods except Mod Engine and memfix and restart the game.");
+        return refuse("Native assertion diagnostics unavailable.",L"Код игры отличается от ожидаемого: возможно, мешает другой мод. Отключите остальные моды и перезапустите игру.",
+            L"The game code differs from what is expected; another mod may interfere. Disable other mods and restart the game.");
     }
     if(!install_engine_hook(base)) 
-        return refuse("Verified game-thread callback unavailable.",L"Код игры отличается от ожидаемого: возможно, мешает другой мод. Отключите остальные моды, кроме Mod Engine и memfix, и перезапустите игру.",
-            L"The game code differs from what is expected; another mod may interfere. Disable other mods except Mod Engine and memfix and restart the game.");
+        return refuse("Verified game-thread callback unavailable.",L"Код игры отличается от ожидаемого: возможно, мешает другой мод. Отключите остальные моды и перезапустите игру.",
+            L"The game code differs from what is expected; another mod may interfere. Disable other mods and restart the game.");
     if(!install_equipment_hooks(base)) 
-        return refuse("Verified equipment callbacks unavailable.",L"Код игры отличается от ожидаемого: возможно, мешает другой мод. Отключите остальные моды, кроме Mod Engine и memfix, и перезапустите игру.",
-            L"The game code differs from what is expected; another mod may interfere. Disable other mods except Mod Engine and memfix and restart the game.");
+        return refuse("Verified equipment callbacks unavailable.",L"Код игры отличается от ожидаемого: возможно, мешает другой мод. Отключите остальные моды и перезапустите игру.",
+            L"The game code differs from what is expected; another mod may interfere. Disable other mods and restart the game.");
     if(!install_native_menu_hooks(base)) 
-        return refuse("Production bonfire hooks unavailable.",L"Код игры отличается от ожидаемого: возможно, мешает другой мод. Отключите остальные моды, кроме Mod Engine и memfix, и перезапустите игру.",
-            L"The game code differs from what is expected; another mod may interfere. Disable other mods except Mod Engine and memfix and restart the game.");
+        return refuse("Production bonfire hooks unavailable.",L"Код игры отличается от ожидаемого: возможно, мешает другой мод. Отключите остальные моды и перезапустите игру.",
+            L"The game code differs from what is expected; another mod may interfere. Disable other mods and restart the game.");
     runtime_ready.store(true,std::memory_order_release);
     log("Game-thread callback installed; runtime uses native game menus.");return 0;
 }
 } // namespace
 
-extern "C" __declspec(dllexport) const char* BuildSwapVersion() {return "0.4.1";}
+extern "C" __declspec(dllexport) const char* BuildSwapVersion() {return runtime::Version;}
 BOOL WINAPI DllMain(HINSTANCE instance,DWORD reason,LPVOID) {
     if(reason==DLL_PROCESS_ATTACH) {
         own_module=instance;DisableThreadLibraryCalls(instance);

@@ -8,6 +8,8 @@
 
 namespace ds2build::runtime {
 
+inline constexpr const char* Version = "1.0.0";
+
 // Every RVA of the mod was verified against this exact DarkSoulsII.exe.
 inline constexpr const char* SupportedGameHash =
     "0045931b8914504531b7864a9488d396dc50cbaf524964016e1d69c3d1173131";

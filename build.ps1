@@ -21,10 +21,21 @@ try {
     if ($Target -in @('Launcher','All')) {
         & $Zig @common src/runtime/loader.cpp -o dist/StartBuildSwap.exe -lbcrypt
         if ($LASTEXITCODE -ne 0) { throw 'Launcher build failed' }
-        & $Zig dlltool -m i386:x86-64 -d src/runtime/ds2s_memfix.def -l tools/zig-local-cache/libds2s_memfix.a
-        if ($LASTEXITCODE -ne 0) { throw 'memfix import library failed' }
-        & $Zig @common -shared src/runtime/chain_loader.cpp tools/zig-local-cache/libds2s_memfix.a -s -o dist/BuildSwapLoader.dll -lbcrypt -luser32
+        & $Zig @common -shared src/runtime/dinput8.cpp -s -o dist/dinput8.dll -lbcrypt -luser32
         if ($LASTEXITCODE -ne 0) { throw 'Autostart DLL build failed' }
+        # Load the DLL like the game does, like Mod Engine does, and not at all.
+        foreach ($mode in 'game', 'chain', 'control') { New-Item -ItemType Directory -Path "dist/autostart-test/$mode" -Force | Out-Null }
+        & $Zig @common tests/autostart_test.cpp -o dist/autostart-test/autostart_test.exe -lws2_32 -ldinput8 -luser32
+        if ($LASTEXITCODE -ne 0) { throw 'Autostart test build failed' }
+        Copy-Item -LiteralPath dist/dinput8.dll -Destination dist/autostart-test/game/dinput8.dll -Force
+        Copy-Item -LiteralPath dist/dinput8.dll -Destination dist/autostart-test/chain/BuildSwapLoader.dll -Force
+        foreach ($mode in 'game', 'chain', 'control') {
+            Copy-Item -LiteralPath dist/autostart-test/autostart_test.exe -Destination "dist/autostart-test/$mode" -Force
+            # Any harmless DLL stands in for the memory fix.
+            if ($mode -ne 'control') { Copy-Item -LiteralPath "$env:SystemRoot/System32/version.dll" -Destination "dist/autostart-test/$mode/ds2s_memfix.dll" -Force }
+            & "./dist/autostart-test/$mode/autostart_test.exe" $mode
+            if ($LASTEXITCODE -ne 0) { throw "Autostart test failed: $mode" }
+        }
     }
     $imgui = @('third_party/imgui/imgui.cpp','third_party/imgui/imgui_draw.cpp','third_party/imgui/imgui_tables.cpp','third_party/imgui/imgui_widgets.cpp','third_party/imgui/backends/imgui_impl_win32.cpp','third_party/imgui/backends/imgui_impl_dx11.cpp')
     $uiIncludes = @('-Ithird_party/imgui','-Ithird_party/imgui/backends')

@@ -1,27 +1,26 @@
 # Assemble dist\release\BuildSwap-<version>-source.zip from an allow-list.
 # -Repo fills dist\github\BuildSwap instead: the same files plus .gitignore and
-# .gitattributes, without SHA256.txt and the friends-only README parts. The folder
-# is regenerated: everything in it except .git is replaced, so edit the project.
+# .gitattributes, without SHA256.txt. The folder is regenerated: everything in it
+# except .git is replaced, so edit the project.
 # Never includes game files, third-party binaries, saves, profiles, logs,
 # backups, research notes or anything with a local user path.
-param([string]$Version = '0.4.1', [switch]$Repo)
+param([string]$Version = '1.0.0', [switch]$Repo)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $target = if ($Repo) { Join-Path $root 'dist\github\BuildSwap' } else { Join-Path $root "dist\release\BuildSwap-$Version-source" }
 if (Test-Path -LiteralPath $target) {
     Get-ChildItem -LiteralPath $target -Force | Where-Object { $_.Name -ne '.git' } | Remove-Item -Recurse -Force
 }
-$include = @('README.md', 'build.ps1', 'src', 'tests\core_tests.cpp', 'tests\fixtures', 'release-src',
+$include = @('README.md', 'build.ps1', 'src', 'tests\core_tests.cpp', 'tests\autostart_test.cpp', 'tests\fixtures', 'release-src',
     'tools\make_release.ps1', 'tools\make_source.ps1', 'tools\test_release_scripts.ps1', 'third_party')
 if (Test-Path -LiteralPath (Join-Path $root 'LICENSE')) { $include += 'LICENSE' }
-$sourceTypes = '.cpp', '.hpp', '.h', '.c', '.def', '.ps1', '.cmd', '.ini', '.txt', '.md', '.part', '.builds', '.pending', '.inl'
+$sourceTypes = '.cpp', '.hpp', '.h', '.c', '.ps1', '.cmd', '.ini', '.txt', '.md', '.builds', '.pending', '.inl'
 foreach ($item in $include) {
     $from = Join-Path $root $item
     if (-not (Test-Path -LiteralPath $from)) { throw "Missing $item" }
     $files = if ((Get-Item -LiteralPath $from).PSIsContainer) { @(Get-ChildItem -LiteralPath $from -Recurse -File) } else { @(Get-Item -LiteralPath $from) }
     foreach ($file in $files) {
         $relative = $file.FullName.Substring($root.Length + 1)
-        if ($Repo -and $relative -like 'release-src\third-party\*') { continue }   # friends' archive only
         if ($file.Extension -notin $sourceTypes -and $file.Name -notin 'LICENSE', 'AUTHORS') { throw "Not a source file: $relative" }
         $destination = Join-Path $target $relative
         New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force | Out-Null

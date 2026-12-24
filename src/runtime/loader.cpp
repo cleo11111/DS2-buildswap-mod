@@ -51,9 +51,6 @@ int main() {
         std::puts("Версия EXE не поддерживается. Изменений памяти не сделано."); return 3;
     }
     std::wstring folder=executable; folder.resize(folder.find_last_of(L'\\')+1);
-    if(GetPrivateProfileIntW(L"online",L"blockNetworkAccess",0,(folder+L"modengine.ini").c_str())!=1) {
-        std::puts("Для тестовой сборки нужен Mod Engine с blockNetworkAccess=1."); return 4;
-    }
     std::uintptr_t module_address=0;
     if(find_module(pid,L"BuildSwap.dll",module_address)) {
         std::puts("BuildSwap уже подключён. Новую сборку можно подключить после перезапуска игры."); return 0;
@@ -61,7 +58,7 @@ int main() {
     std::wstring engine_path;
     if(!find_module(pid,L"dinput8.dll",module_address,&engine_path) ||
        _wcsicmp(engine_path.c_str(),(folder+L"dinput8.dll").c_str())!=0) {
-        std::puts("Ожидаемый загрузчик офлайн Mod Engine не загружен в игре."); return 5;
+        std::puts("В игре не загружен dinput8.dll из её папки: сеть не отключена, мод работать не будет."); return 5;
     }
     wchar_t dll[32768]{};
     DWORD length=GetModuleFileNameW(nullptr,dll,32768);

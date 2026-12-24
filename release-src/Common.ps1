@@ -29,6 +29,11 @@ function Find-GameFolder([string]$Requested) {
     Stop-WithMessage 'Игра не найдена. Запустите с параметром -GameFolder "путь к папке Game".' 'The game was not found. Run with -GameFolder "path to the Game folder".'
 }
 
+# Our DLL is dinput8.dll itself or, next to Mod Engine, BuildSwapLoader.dll.
+function Test-OurLoader([string]$Path) {
+    return (Test-Path -LiteralPath $Path) -and [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($Path)).Contains('BuildSwapLoaderVersion')
+}
+
 function Assert-GameClosed {
     if (@(Get-CimInstance Win32_Process -Filter "Name='DarkSoulsII.exe'").Count -gt 0) {
         Stop-WithMessage 'Полностью закройте игру и повторите.' 'Close the game completely and try again.'

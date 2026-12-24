@@ -8,40 +8,28 @@ param(
 Assert-GameClosed
 $game = Find-GameFolder $GameFolder
 $files = Join-Path $PSScriptRoot 'files'
-foreach ($name in 'BuildSwapLoader.dll', 'BuildSwap.dll', 'BuildSwap.ini') {
+foreach ($name in 'dinput8.dll', 'BuildSwap.dll', 'BuildSwap.ini') {
     if (-not (Test-Path -LiteralPath (Join-Path $files $name))) { Stop-WithMessage "В архиве нет файла $name. Распакуйте архив целиком." "$name is missing. Extract the whole archive." }
 }
 if ((Get-FileHash -LiteralPath (Join-Path $game 'DarkSoulsII.exe') -Algorithm SHA256).Hash -ne $SupportedHash) {
     Stop-WithMessage 'Эта версия игры не поддерживается (нужна Steam-сборка 9527516). Ничего не изменено.' 'This game version is not supported (Steam build 9527516 is required). Nothing was changed.'
 }
+# The mod brings its own dinput8.dll. A dinput8.dll of another mod is never replaced:
+# Mod Engine can start ours through its chain setting, anything else is refused.
+$proxy = Join-Path $game 'dinput8.dll'
 $ini = Join-Path $game 'modengine.ini'
-# Some copies of this archive carry the third-party files in "required". Only
-# missing files are added; a dinput8.dll of another mod is never replaced or mixed.
-$required = Join-Path $PSScriptRoot 'required'
-$names = 'dinput8.dll', 'modengine.ini', 'ds2s_memfix.dll'
-$missing = @($names | Where-Object { -not (Test-Path -LiteralPath (Join-Path $game $_)) })
-if ($missing.Count -gt 0 -and (Test-Path -LiteralPath $required)) {
-    foreach ($name in $missing) {
-        if (-not (Test-Path -LiteralPath (Join-Path $required $name))) { Stop-WithMessage "В папке required нет файла $name. Распакуйте архив целиком." "required\$name is missing. Extract the whole archive." }
+$chained = (Test-Path -LiteralPath $proxy) -and -not (Test-OurLoader $proxy)
+if ($chained) {
+    if (-not (Test-Path -LiteralPath $ini)) {
+        Stop-WithMessage 'В папке игры уже есть dinput8.dll другого мода, вместе с ним BuildSwap не запустится. Ничего не изменено.' 'The game folder already has a dinput8.dll of another mod, BuildSwap cannot start next to it. Nothing was changed.'
     }
-    if (($missing -notcontains 'dinput8.dll') -and (Get-FileHash -LiteralPath (Join-Path $game 'dinput8.dll')).Hash -ne (Get-FileHash -LiteralPath (Join-Path $required 'dinput8.dll')).Hash) {
-        Stop-WithMessage 'В папке игры уже есть другой dinput8.dll, от другого мода. Ничего не изменено.' 'The game folder already has a different dinput8.dll from another mod. Nothing was changed.'
+    if (-not ([regex]::IsMatch($IniEncoding.GetString([IO.File]::ReadAllBytes($ini)), '(?m)^[ \t]*blockNetworkAccess[ \t]*=[ \t]*1[ \t]*\r?$'))) {
+        Stop-WithMessage 'Мод работает только офлайн: поставьте blockNetworkAccess=1 в modengine.ini и повторите.' 'The mod works offline only: set blockNetworkAccess=1 in modengine.ini and try again.'
     }
-    foreach ($name in $missing) {
-        Copy-Item -LiteralPath (Join-Path $required $name) -Destination (Join-Path $game $name)
-        if ((Get-FileHash -LiteralPath (Join-Path $game $name)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $required $name)).Hash) { throw "Copy differs: $name" }
-        Write-Output "Добавлен файл другого автора / third-party file added: $name"
+    $chain = Get-Chain $ini
+    if ($chain -notin '', '""', $MemfixChain, $LoaderChain) {
+        Stop-WithMessage "В chainDInput8DLLPath уже указан другой мод: $chain. Ничего не изменено." "chainDInput8DLLPath already points to another mod: $chain. Nothing was changed."
     }
-}
-foreach ($name in 'dinput8.dll', 'modengine.ini', 'ds2s_memfix.dll') {
-    if (-not (Test-Path -LiteralPath (Join-Path $game $name))) { Stop-WithMessage "Сначала установите Mod Engine и ds2s_memfix: в папке игры нет $name." "Install Mod Engine and ds2s_memfix first: $name is missing from the game folder." }
-}
-if (-not ([regex]::IsMatch($IniEncoding.GetString([IO.File]::ReadAllBytes($ini)), '(?m)^[ \t]*blockNetworkAccess[ \t]*=[ \t]*1[ \t]*\r?$'))) {
-    Stop-WithMessage 'Мод работает только офлайн: поставьте blockNetworkAccess=1 в modengine.ini и повторите.' 'The mod works offline only: set blockNetworkAccess=1 in modengine.ini and try again.'
-}
-$chain = Get-Chain $ini
-if ($chain -ne $MemfixChain -and $chain -ne $LoaderChain) {
-    Stop-WithMessage "В chainDInput8DLLPath уже указан другой мод: $chain. Ничего не изменено." "chainDInput8DLLPath already points to another mod: $chain. Nothing was changed."
 }
 $data = Get-DataFolder $DataFolder $game
 if ($DataFolder -and (Test-Path -LiteralPath (Join-Path $game 'BuildSwap\BuildSwap.ini')) -and (Get-DataFolder '' $game) -ne $DataFolder) {
@@ -72,15 +60,11 @@ if ($ImportProfilesFrom) {
 
 $modFolder = Join-Path $game 'BuildSwap'
 New-Item -ItemType Directory -Path $modFolder -Force | Out-Null
-New-Item -ItemType Directory -Path (Join-Path $data 'install-backup') -Force | Out-Null
-Copy-Item -LiteralPath $ini -Destination (Join-Path $data ('install-backup\modengine-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.ini'))
-$copies = @(
-    @('BuildSwap.dll', (Join-Path $modFolder 'BuildSwap.dll')),
-    @('BuildSwapLoader.dll', (Join-Path $game 'BuildSwapLoader.dll')))
-foreach ($pair in $copies) {
-    Copy-Item -LiteralPath (Join-Path $files $pair[0]) -Destination $pair[1] -Force
-    if ((Get-FileHash -LiteralPath $pair[1]).Hash -ne (Get-FileHash -LiteralPath (Join-Path $files $pair[0])).Hash) { throw "Copy differs: $($pair[0])" }
+function Copy-Checked([string]$Name, [string]$Target) {
+    Copy-Item -LiteralPath (Join-Path $files $Name) -Destination $Target -Force
+    if ((Get-FileHash -LiteralPath $Target).Hash -ne (Get-FileHash -LiteralPath (Join-Path $files $Name)).Hash) { throw "Copy differs: $Name" }
 }
+Copy-Checked 'BuildSwap.dll' (Join-Path $modFolder 'BuildSwap.dll')
 $modIni = Join-Path $modFolder 'BuildSwap.ini'   # an update keeps the player's settings
 if (-not (Test-Path -LiteralPath $modIni)) {
     $settings = [IO.File]::ReadAllText((Join-Path $files 'BuildSwap.ini'))
@@ -88,7 +72,22 @@ if (-not (Test-Path -LiteralPath $modIni)) {
     # UTF-16 with BOM: GetPrivateProfileString then reads non-Latin folder names.
     [IO.File]::WriteAllText($modIni, $settings, [Text.Encoding]::Unicode)
 }
-if ($chain -ne $LoaderChain) { Set-Chain $ini $LoaderChain }   # last: everything it needs is in place
+# Last: from here on the game starts the mod, and everything it needs is in place.
+$loader = Join-Path $game 'BuildSwapLoader.dll'
+if ($chained) {
+    Copy-Checked 'dinput8.dll' $loader
+    if ($chain -ne $LoaderChain) {
+        New-Item -ItemType Directory -Path (Join-Path $data 'install-backup') -Force | Out-Null
+        Copy-Item -LiteralPath $ini -Destination (Join-Path $data ('install-backup\modengine-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.ini'))
+        [IO.File]::WriteAllText((Join-Path $modFolder 'previous-chain.txt'), $chain)   # Uninstall puts it back
+        Set-Chain $ini $LoaderChain
+    }
+    Write-Output 'Найден Mod Engine: мод подключён через него / Mod Engine found: the mod starts through it'
+} else {
+    Copy-Checked 'dinput8.dll' $proxy
+    # Early test versions left it next to Mod Engine, which is gone now.
+    if (Test-Path -LiteralPath $loader) { Remove-Item -LiteralPath $loader -Force }
+}
 Write-Output "Готово. Мод включается сам вместе с игрой: $game"
 Write-Output "Done. The mod starts with the game: $game"
 Write-Output "Наборы и лог / builds and log: $data"
